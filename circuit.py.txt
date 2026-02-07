@@ -1,0 +1,105 @@
+import numpy as np
+class CircuitM1:
+    def __init__(self, nodes, resistors=None, current_sources=None,
+reference_node="0"):
+        self.nodes = list(nodes)
+        self.reference_node = reference_node
+        if self.reference_node not in self.nodes:
+            raise ValueError("Reference node must be in nodes list")
+        self.resistors = resistors if resistors is not None else []
+        self.current_sources = current_sources if current_sources is not None else []
+    def add_resistor(self, n1, n2, R):
+        self.resistors.append((n1, n2, R))
+    def add_current_source(self, n_plus, n_minus, I):
+        self.current_sources.append((n_plus, n_minus, I))
+    def get_non_reference_nodes(self):
+        return [n for n in self.nodes if n != self.reference_node]
+def build_y_matrix(circuit: CircuitM1):
+    non_ref_nodes = circuit.get_non_reference_nodes()
+    N = len(non_ref_nodes)
+    node_index = {node: idx for idx, node in enumerate(non_ref_nodes)}
+    y = np.zeros((N, N), dtype=float)
+    I_vec = np.zeros(N, dtype=float)
+   
+    for (n1, n2, R) in circuit.resistors:
+        G = 1.0 / R
+        i = node_index.get(n1, None) if n1 != circuit.reference_node else None
+        j = node_index.get(n2, None) if n2 != circuit.reference_node else None
+        if i is not None:
+            y[i, i] += G
+
+        if j is not None:
+            y[j, j] += G
+        if i is not None and j is not None:
+            y[i, j] -= G
+            y[j, i] -= G
+    
+    for (n_plus, n_minus, I) in circuit.current_sources:
+        if n_plus != circuit.reference_node:
+            I_vec[node_index[n_plus]] += I
+        if n_minus != circuit.reference_node:
+            I_vec[node_index[n_minus]] -= I
+    return y, I_vec, non_ref_nodes
+def solve_circuit(circuit: CircuitM1):
+    y, I_vec, non_ref_nodes = build_y_matrix(circuit)
+    V_solution = np.linalg.solve(y, I_vec)
+    V_dict = {circuit.reference_node: 0.0}
+    for node, v in zip(non_ref_nodes, V_solution):
+        V_dict[node] = float(v)
+    branch_currents = {}
+    for idx, (n1, n2, R) in enumerate(circuit.resistors):
+        v1 = V_dict.get(n1, 0.0)
+        v2 = V_dict.get(n2, 0.0)
+        I_R = (v1 - v2) / R
+        branch_currents[f"R{idx}"] = {"nodes": (n1, n2), "R": R, "current": I_R}
+    return V_dict, branch_currents
+def validate_kcl(circuit: CircuitM1, V_dict, branch_currents, tol=1e-9):
+    nodes = circuit.get_non_reference_nodes()
+    net_current = {n: 0.0 for n in nodes}
+
+    
+    for info in branch_currents.values():
+        n1, n2 = info["nodes"]
+        i = info["current"]
+        if n1 in net_current:
+            net_current[n1] -= i
+        if n2 in net_current:
+            net_current[n2] += i
+    
+    for (n_plus, n_minus, I) in circuit.current_sources:
+        if n_plus in net_current:
+            net_current[n_plus] += I
+        if n_minus in net_current:
+            net_current[n_minus] -= I
+    print("\nKCL Check:")
+    for n, net_i in net_current.items():
+        print(f"Node {n}: net current = {net_i:.4e} A")
+    return all(abs(net_i) < tol for net_i in net_current.values())
+
+print("=== Circuit Solver (Nodal Analysis) ===")
+num_nodes = int(input("Enter number of nodes (e.g., 3): "))
+nodes = [str(i) for i in range(num_nodes)]
+circuit = CircuitM1(nodes)
+num_res = int(input("Number of resistors: "))
+for _ in range(num_res):
+    n1 = input("Resistor node 1: ")
+    n2 = input("Resistor node 2: ")
+    R = float(input("Resistance (ohms): "))
+circuit.add_resistor(n1, n2, R)
+num_src = int(input("Number of current sources: "))
+for _ in range(num_src):
+  print("Current source between two nodes (direction: n_plus n_minus):")
+n_plus = input("Positive node: ")
+n_minus = input("Negative node: ")
+I = float(input("Current value (A): "))
+circuit.add_current_source(n_plus, n_minus, I)
+# Solve circuit
+V_dict, branch_currents = solve_circuit(circuit)
+print("\n--- Node Voltages ---")
+for n in sorted(V_dict.keys(), key=lambda x: int(x)):
+  print(f"V({n}) = {V_dict[n]:.4f} V")
+print("\n--- Branch Currents ---")
+for name, info in branch_currents.items():
+ n1, n2 = info["nodes"]
+print(f"{name}: I from {n1} to {n2} = {info['current']:.4f} A")
+print("\nKCL Valid?", validate_kcl(circuit, V_dict, branch_currents))
